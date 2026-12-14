@@ -1,0 +1,57 @@
+name: OwnersCircle checks
+
+"on":
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: oc
+          POSTGRES_PASSWORD: ci_only
+          POSTGRES_DB: oc_tests
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U oc -d oc_tests"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 8
+    env:
+      NEXT_TELEMETRY_DISABLED: "1"
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - name: Lint, type-check and test with embedded PostgreSQL
+        run: npm run check
+      - name: Verify ownership and invitation transactions with PostgreSQL
+        run: npm test
+        env:
+          TEST_DATABASE_URL: postgresql://oc:ci_only@127.0.0.1:5432/oc_tests
+      - name: Build the application
+        run: npm run build
+      - run: npx playwright install --with-deps chromium
+      - name: Exercise owner and admin workflows
+        run: npm run test:e2e
+      - name: Catch unexpected edits to tracked files
+        run: git diff --exit-code
